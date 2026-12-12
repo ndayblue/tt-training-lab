@@ -1,0 +1,290 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10141c">
+<title>TT Training Lab</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10141c;color:#f1f5f9;font-family:Arial,sans-serif}
+main{max-width:650px;margin:auto;padding:18px}
+header{border-bottom:1px solid #334155;padding-bottom:16px}
+h1{font-size:25px;margin:0;letter-spacing:1px}
+h2{font-size:18px}
+small{color:#94a3b8}
+.panel{background:#1b2330;border:1px solid #334155;border-radius:14px;padding:16px;margin:16px 0}
+label{display:block;font-size:13px;color:#cbd5e1;margin:10px 0 5px}
+input,select,button{font:inherit;border-radius:8px;padding:12px}
+input,select{width:100%;background:#10141c;color:white;border:1px solid #475569}
+button{background:#2563eb;color:white;border:0;cursor:pointer}
+button.secondary{background:#334155}
+button.danger{background:#8b2939}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.ball{background:#252f3e;border-radius:10px;padding:12px;margin:10px 0}
+.ball strong{color:#60a5fa}
+svg{width:100%;max-height:340px}
+.full{width:100%;margin-top:12px}
+#status{color:#86efac;font-size:13px;min-height:20px}
+.warning{font-size:12px;color:#fbbf24;line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>TT TRAINING LAB</h1>
+<small>Smart Table Tennis Training | V0.1.0</small>
+</header>
+
+<section class="panel">
+<h2>Configuración del ejercicio</h2>
+<label>Nombre del ejercicio</label>
+<input id="name" value="Nuevo entrenamiento">
+<div class="grid">
+<div>
+<label>Jugador</label>
+<select id="hand">
+<option>Diestro</option>
+<option>Zurdo</option>
+</select>
+</div>
+<div>
+<label>Posición del robot</label>
+<input id="robot" type="number" step="1" value="7">
+</div>
+</div>
+<label>Tipo de rotación del conjunto</label>
+<select id="combo">
+<option>Top &amp; Under</option>
+</select>
+</section>
+
+<section class="panel">
+<h2>Mesa de entrenamiento</h2>
+<svg viewBox="0 0 320 350">
+<rect x="65" y="15" width="190" height="320" rx="3" fill="#174b69" stroke="white" stroke-width="2"/>
+<path d="M160 15V335 M55 175H265" stroke="white" stroke-width="2"/>
+<rect x="55" y="171" width="210" height="8" fill="#94a3b8"/>
+<rect x="145" y="5" width="30" height="18" rx="5" fill="#cbd5e1"/>
+<g id="points"></g>
+</svg>
+<small>Vista esquemática, no calibrada con el robot.</small>
+</section>
+
+<section class="panel">
+<h2>Editor de pelotas</h2>
+<div id="balls"></div>
+<button class="full" onclick="addBall()">+ Agregar pelota</button>
+</section>
+
+<section class="panel">
+<h2>Biblioteca local</h2>
+<button class="full" onclick="saveDrill()">Guardar entrenamiento</button>
+<label>Entrenamientos guardados</label>
+<select id="library"></select>
+<div class="actions">
+<button class="secondary" onclick="loadDrill()">Cargar</button>
+<button class="danger" onclick="deleteDrill()">Eliminar</button>
+</div>
+<p id="status"></p>
+</section>
+
+<section class="panel">
+<h2>Exportación</h2>
+<button class="full secondary" onclick="exportData()">Exportar respaldo JSON</button>
+<p class="warning">CSV del fabricante, Bluetooth e IA pendientes de integración. Esta versión no envía comandos al robot.</p>
+</section>
+</main>
+
+<script>
+const el = id => document.getElementById(id);
+
+const newBall = () => ({
+ rotation:"Under",
+ height:-50,
+ drop:-5,
+ speed:1.5,
+ spin:3.5,
+ freq:0,
+ repetition:1
+});
+
+let balls = [newBall()];
+let drills = [];
+let activeId = null;
+
+try {
+ drills = JSON.parse(localStorage.getItem("ttlab-drills") || "[]");
+ if (!Array.isArray(drills)) drills = [];
+} catch(e) { drills = []; }
+
+function render(){
+ el("balls").innerHTML = balls.map((b,i)=>`
+ <div class="ball">
+ <strong>Pelota ${i+1}</strong>
+ <label>Tipo de efecto</label>
+ <select onchange="update(${i},'rotation',this.value)">
+ ${["Under","Top"].map(r=>`<option ${b.rotation===r?"selected":""}>${r}</option>`).join("")}
+ </select>
+ <div class="grid">
+ ${field(i,"height","Ball Height",b.height)}
+ ${field(i,"drop","Drop Point",b.drop)}
+ ${field(i,"speed","Speed",b.speed)}
+ ${field(i,"spin","Spin",b.spin)}
+ ${field(i,"freq","Freq (%)",b.freq)}
+ ${field(i,"repetition","Repeticiones",b.repetition)}
+ </div>
+ <div class="actions">
+ <button class="secondary" onclick="moveBall(${i},-1)">↑</button>
+ <button class="secondary" onclick="moveBall(${i},1)">↓</button>
+ <button class="secondary" onclick="duplicateBall(${i})">Duplicar</button>
+ <button class="danger" onclick="removeBall(${i})">Eliminar</button>
+ </div>
+ </div>`).join("");
+ drawTable();
+}
+
+function field(i,key,label,value){
+ return `<div><label>${label}</label>
+ <input type="number" step="any" value="${value}"
+ onchange="update(${i},'${key}',this.value)">
+ </div>`;
+}
+
+function update(i,key,value){
+ if(key==="rotation"){
+ balls[i][key]=value;
+ }else{
+ if(value==="" || !Number.isFinite(Number(value))) {
+ render();
+ return;
+ }
+ balls[i][key]=Number(value);
+ }
+ drawTable();
+}
+
+function drawTable(){
+ el("points").innerHTML=balls.map((b,i)=>{
+ const x=160+Math.max(-75,Math.min(75,b.drop*5));
+ const y=215+(i%4)*26;
+ const color=b.rotation==="Under"?"#fbbf24":"#4ade80";
+ return `<path d="M160 24 Q${x} 100 ${x} ${y}"
+ stroke="${color}" stroke-dasharray="5 5" fill="none" opacity=".65"/>
+ <circle cx="${x}" cy="${y}" r="11" fill="${color}"/>
+ <text x="${x}" y="${y+4}" text-anchor="middle" font-size="11" fill="#10141c">${i+1}</text>`;
+ }).join("");
+}
+
+function addBall(){
+ balls.push(newBall());
+ render();
+}
+
+function duplicateBall(i){
+ balls.splice(i+1,0,{...balls[i]});
+ render();
+}
+
+function removeBall(i){
+ if(balls.length===1){
+ alert("Debe existir al menos una pelota.");
+ return;
+ }
+ balls.splice(i,1);
+ render();
+}
+
+function moveBall(i,d){
+ const j=i+d;
+ if(j<0||j>=balls.length)return;
+ [balls[i],balls[j]]=[balls[j],balls[i]];
+ render();
+}
+
+function currentDrill(){
+ return {
+ id:activeId || String(Date.now()),
+ name:el("name").value.trim() || "Sin nombre",
+ hand:el("hand").value,
+ robot:Number(el("robot").value),
+ combo:el("combo").value,
+ balls:balls.map(b=>({...b}))
+ };
+}
+
+function refreshLibrary(){
+ el("library").replaceChildren();
+ if(!drills.length){
+ el("library").add(new Option("Sin entrenamientos",""));
+ }
+ drills.forEach(d=>{
+ el("library").add(new Option(d.name,d.id));
+ });
+ if(activeId)el("library").value=activeId;
+}
+
+function persist(){
+ try{
+ localStorage.setItem("ttlab-drills",JSON.stringify(drills));
+ return true;
+ }catch(e){
+ el("status").textContent="Error de almacenamiento local.";
+ return false;
+ }
+}
+
+function saveDrill(){
+ const d=currentDrill();
+ const i=drills.findIndex(x=>x.id===d.id);
+ if(i>=0)drills[i]=d;
+ else drills.push(d);
+ activeId=d.id;
+ if(persist()){
+ refreshLibrary();
+ el("status").textContent="Entrenamiento guardado.";
+ }
+}
+
+function loadDrill(){
+ const d=drills.find(x=>x.id===el("library").value);
+ if(!d)return;
+ activeId=d.id;
+ el("name").value=d.name;
+ el("hand").value=d.hand;
+ el("robot").value=d.robot;
+ el("combo").value=d.combo;
+ balls=d.balls.map(b=>({...b}));
+ render();
+ el("status").textContent="Entrenamiento cargado.";
+}
+
+function deleteDrill(){
+ const id=el("library").value;
+ if(!id||!confirm("¿Eliminar entrenamiento?"))return;
+ drills=drills.filter(d=>d.id!==id);
+ if(activeId===id)activeId=null;
+ persist();
+ refreshLibrary();
+}
+
+function exportData(){
+ const blob=new Blob(
+ [JSON.stringify(currentDrill(),null,2)],
+ {type:"application/json"}
+ );
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement("a");
+ a.href=url;
+ a.download="tt-training-lab.json";
+ a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+render();
+refreshLibrary();
+</script>
+</body>
+</html>
